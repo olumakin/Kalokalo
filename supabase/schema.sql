@@ -8,10 +8,10 @@
 -- tables in place and only adds what's new.
 --
 -- Run this once in the Supabase SQL Editor (Project -> SQL Editor -> New
--- query). The app connects with the anon/publishable key only, which is
--- why RLS grants exactly INSERT + SELECT on predictions/settlements and
--- SELECT ONLY on gate_status — predictions and settlements are append-only
--- from the app's point of view (no UPDATE or DELETE policy on either);
+-- query). The app uses the anon/publishable key for public reads only.
+-- Ledger writes use a server-side service-role/secret key and bypass RLS;
+-- no anon or authenticated INSERT policy is granted on predictions or
+-- settlements.
 -- gate_status is read-only from the app's point of view (no INSERT policy
 -- either) — approving a league is a manual operation done by the table
 -- owner (Supabase dashboard / service-role key), not an app feature.
@@ -116,20 +116,14 @@ CREATE INDEX idx_predictions_created_at_desc ON predictions (created_at DESC);
 CREATE INDEX idx_predictions_run_id ON predictions (run_id);
 CREATE INDEX idx_settlements_fixture_id ON settlements (fixture_id);
 
--- Enforce append-only access for the anon (publishable) key: INSERT +
--- SELECT only, no UPDATE/DELETE policy exists on either table. A
--- shared-secret request-header requirement on INSERT was tried and
--- reverted (supabase/migrations/0003-0005) -- it rejected every write
--- with a generic 42501 in production and the exact cause inside
--- Streamlit Cloud's runtime couldn't be pinned down remotely; see
--- 0005's comment for the full account. Back to the simple policy that
--- was proven working.
+-- Public clients may read the ledger, but only the server-side
+-- service-role/secret key may write it. Service-role access bypasses RLS;
+-- there are deliberately no INSERT, UPDATE, or DELETE policies for anon
+-- or authenticated roles.
 ALTER TABLE predictions ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow anon insert" ON predictions FOR INSERT TO anon WITH CHECK (true);
 CREATE POLICY "Allow anon select" ON predictions FOR SELECT TO anon USING (true);
 
 ALTER TABLE settlements ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow anon insert" ON settlements FOR INSERT TO anon WITH CHECK (true);
 CREATE POLICY "Allow anon select" ON settlements FOR SELECT TO anon USING (true);
 
 ALTER TABLE gate_status ENABLE ROW LEVEL SECURITY;
