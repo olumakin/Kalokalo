@@ -366,14 +366,11 @@ status (so the record exists once a league is later approved) — gate
 status only controls whether the admin UI *displays* it, labelled
 "Shadow: not validated".
 
-**Supabase schema.** `src/tracking/supabase_ledger.py` writes every
-prediction to a managed Postgres table, gated by Row Level Security to
-INSERT + SELECT only on the anon/publishable key for
-`predictions`/`settlements` (no UPDATE or DELETE policy on either —
-a prediction can't be edited after the fact, and settling a fixture is
-a separate append-only insert into `settlements`, never a mutation of
-its `predictions` row) and SELECT only on `gate_status` (the app never
-writes it). To set up:
+**Supabase schema.** `src/tracking/supabase_ledger.py` reads through the
+anon/publishable key, but all prediction and settlement writes require a
+server-side service-role/secret key. Row Level Security grants public
+SELECT only; there are no anon or authenticated INSERT policies. The
+service-role/secret key must never be exposed to browser code. To set up:
 
 1. **Fresh Supabase project**: run `supabase/schema.sql` once in the
    SQL Editor (Project → SQL Editor → New query).
@@ -383,22 +380,27 @@ writes it). To set up:
    existing tables and adds `gate_status`, rather than trying to
    `CREATE TABLE` something that already exists.
 2. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the `sb_publishable_...`
-   key from Project Settings → API) via environment variables or
-   `.streamlit/secrets.toml`.
+   key from Project Settings → API) for public reads, plus
+   `SUPABASE_SERVICE_ROLE_KEY` (legacy service-role JWT) or
+   `SUPABASE_SECRET_KEY` (the newer `sb_secret_...` key) for server-side
+   writes. Keep the write key only in environment variables or
+   `.streamlit/secrets.toml`; never put it in client-side code.
+3. For an existing project, run `supabase/migrations/0007_lock_down_anon_writes.sql`
+   after the earlier migrations. This removes historical anonymous INSERT
+   policies. A fresh project gets the locked-down policies from
+   `supabase/schema.sql`.
 
 Requires `supabase==2.31.0`, pinned in `requirements.txt`: the older
 `2.3.0` release validates API keys locally against a hardcoded
 JWT-shaped regex and rejects the newer `sb_publishable_`/`sb_secret_`
 key format before ever making a network call.
 
-If Supabase isn't configured or unreachable, `get_supabase_client()`
-returns `None` and every write function degrades to "failed, logged"
-rather than raising — but unlike Phase 0 (where this was an additive
-side-channel), Supabase is now the *only* ledger, so the admin sidebar
-and Ledger page both show a "🔴 Ledger offline" status
-(`is_ledger_online()`, a cheap 1-row probe) and grey out every
-write-triggering control (Run pipeline, Record outcome) until it
-recovers.
+If Supabase isn't configured or unreachable, the read client or the
+server-side write client returns `None` and writes degrade to "failed,
+logged" rather than raising. `is_ledger_online()` now checks the
+server-side write path, so the admin sidebar and Ledger page show a
+"🔴 Ledger offline" status and grey out every write-triggering control
+until the write credentials recover.
 
 **One-time local ledger migration.** If this deployment ever ran with
 the (now-deleted) local file ledger active, its rows need moving across
