@@ -89,6 +89,34 @@ def get_supabase_client(url: str | None = None, key: str | None = None):
         return None
 
 
+def get_supabase_write_client(url: str | None = None, key: str | None = None):
+    """Build the server-side Supabase client used for all ledger writes.
+
+    The anon/publishable key is intentionally never accepted here. Writes
+    must use a server-only service-role key (or the newer sb_secret_ key)
+    stored in Streamlit secrets or the process environment; both bypass RLS
+    and are never sent to public visitors.
+    """
+    url = url or os.environ.get("SUPABASE_URL")
+    key = key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_SECRET_KEY")
+    if url and not key:
+        try:
+            import streamlit as st
+            key = st.secrets.get("SUPABASE_SERVICE_ROLE_KEY") or st.secrets.get("SUPABASE_SECRET_KEY")
+        except Exception:
+            pass
+    if not url or not key:
+        logger.warning("Supabase write credentials not configured; refusing remote ledger writes")
+        return None
+
+    try:
+        from supabase import create_client
+        return create_client(url, key)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not construct Supabase write client: %s", exc)
+        return None
+
+
 def prediction_row_from_pipeline(
     row: pd.Series, run_id: str, model, settings: dict, price_source: str, window_days: int | None = None,
 ) -> dict[str, Any]:
@@ -168,7 +196,7 @@ def write_predictions(predictions: list[dict[str, Any]], client=None) -> int:
     """
     if not predictions:
         return 0
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return len(predictions)
 
@@ -196,7 +224,7 @@ def write_settlement(
     warning) on any failure — never raises. Never touches `predictions`
     — settling a fixture is purely an insert into this table, joined
     back to its prediction by fixture_id at read time."""
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return False
 
@@ -223,7 +251,7 @@ def is_ledger_online(client=None) -> bool:
     admin control (Run pipeline, Record outcome) rather than let them
     fail after the fact. Never raises; a missing client or any query
     failure both mean "offline"."""
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return False
     try:
