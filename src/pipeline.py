@@ -26,7 +26,7 @@ from src.ingestion.normalizer import normalize_dataframe
 from src.ingestion.odds_feed import load_fixture_csv
 from src.models.dixon_coles import DixonColesModel
 from src.models.simulator import match_probabilities, top_scorelines
-from src.tracking.supabase_ledger import get_supabase_client, prediction_row_from_pipeline, write_predictions
+from src.tracking.supabase_ledger import get_supabase_write_client, prediction_row_from_pipeline, write_predictions
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -237,7 +237,7 @@ def record_predictions_to_supabase(
         return {"run_id": run_id, "status": "no predictions to record", "failed": 0}
 
     run_id = run_id or str(uuid.uuid4())
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return {"run_id": run_id, "status": "Not configured", "failed": len(predictions)}
 
