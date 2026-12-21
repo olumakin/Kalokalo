@@ -76,7 +76,7 @@ class TestMigrate:
         path = tmp_path / "ledger.csv"
         _old_ledger_df().to_csv(path, index=False)
 
-        with patch("scripts.migrate_local_ledger_to_supabase.get_supabase_client", return_value=None):
+        with patch("scripts.migrate_local_ledger_to_supabase.get_supabase_write_client", return_value=None):
             report = migrate(path)
 
         assert report["rows_read"] == 2
@@ -87,7 +87,7 @@ class TestMigrate:
         _old_ledger_df().to_csv(path, index=False)
         client = MagicMock()
 
-        with patch("scripts.migrate_local_ledger_to_supabase.get_supabase_client", return_value=client):
+        with patch("scripts.migrate_local_ledger_to_supabase.get_supabase_write_client", return_value=client):
             report = migrate(path)
 
         assert report["rows_read"] == 2
