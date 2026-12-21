@@ -11,6 +11,7 @@ from src.tracking.supabase_ledger import (
     fetch_predictions_since,
     fetch_settlements,
     get_supabase_client,
+    get_supabase_write_client,
     high_draw_likelihood_results,
     is_ledger_online,
     latest_forecast_per_match,
@@ -57,6 +58,30 @@ class TestGetSupabaseClient:
         monkeypatch.setenv("SUPABASE_ANON_KEY", "env-key")
         with patch("supabase.create_client", side_effect=RuntimeError("boom")):
             assert get_supabase_client() is None
+
+
+    def test_write_client_reads_streamlit_secrets(self, monkeypatch):
+        import streamlit as st
+
+        monkeypatch.delenv("SUPABASE_URL", raising=False)
+        monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+        monkeypatch.delenv("SUPABASE_SECRET_KEY", raising=False)
+        secrets = {
+            "SUPABASE_URL": "https://secrets.example.supabase.co",
+            "SUPABASE_SECRET_KEY": "sb_secret_test",
+        }
+        monkeypatch.setattr(st, "secrets", MagicMock(get=secrets.get))
+        with patch("supabase.create_client") as mock_create:
+            mock_create.return_value = MagicMock()
+            get_supabase_write_client()
+            mock_create.assert_called_once_with("https://secrets.example.supabase.co", "sb_secret_test")
+
+    def test_write_predictions_defaults_to_write_client(self, monkeypatch):
+        client = MagicMock()
+        monkeypatch.setattr("src.tracking.supabase_ledger.get_supabase_write_client", lambda: client)
+
+        assert write_predictions([{"fixture_id": "a"}]) == 0
+        client.table.assert_called_with("predictions")
 
 
 class TestWritePredictions:
