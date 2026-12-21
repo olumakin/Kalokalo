@@ -99,12 +99,12 @@ def get_supabase_write_client(url: str | None = None, key: str | None = None):
     """
     url = url or os.environ.get("SUPABASE_URL")
     key = key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or os.environ.get("SUPABASE_SECRET_KEY")
-    if url and not key:
-        try:
-            import streamlit as st
-            key = st.secrets.get("SUPABASE_SERVICE_ROLE_KEY") or st.secrets.get("SUPABASE_SECRET_KEY")
-        except Exception:
-            pass
+    try:
+        import streamlit as st
+        url = url or st.secrets.get("SUPABASE_URL")
+        key = key or st.secrets.get("SUPABASE_SERVICE_ROLE_KEY") or st.secrets.get("SUPABASE_SECRET_KEY")
+    except Exception:
+        pass
     if not url or not key:
         logger.warning("Supabase write credentials not configured; refusing remote ledger writes")
         return None
