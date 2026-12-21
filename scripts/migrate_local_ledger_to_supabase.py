@@ -40,7 +40,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.tracking.supabase_ledger import MODEL_VERSION, get_supabase_client, write_predictions, write_settlement
+from src.tracking.supabase_ledger import MODEL_VERSION, get_supabase_write_client, write_predictions, write_settlement
 
 
 def _load_old_ledger(path: Path) -> pd.DataFrame:
@@ -141,7 +141,7 @@ def migrate(path: Path) -> dict:
     if old.empty:
         return report
 
-    client = get_supabase_client()
+    client = get_supabase_write_client()
     if client is None:
         print("ERROR: Supabase credentials not configured — nothing written.", file=sys.stderr)
         report["predictions_failed"] = len(old)
