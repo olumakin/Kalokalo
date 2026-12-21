@@ -7,7 +7,7 @@ sys.path.insert(0, "tests")
 from test_dixon_coles import generate_synthetic_matches  # noqa: E402
 
 from src.models.dixon_coles import DixonColesModel  # noqa: E402
-from src.pipeline import build_predictions, fit_model, trim_to_rolling_window  # noqa: E402
+from src.pipeline import build_predictions, fit_model, record_predictions_to_supabase, trim_to_rolling_window  # noqa: E402
 
 SETTINGS = {
     "devig": {"method": "multiplicative"},
@@ -231,3 +231,44 @@ class TestTrimToRollingWindow:
         trimmed = trim_to_rolling_window(matches, window_days=730)
         assert not trimmed.empty
         assert (trimmed["date"] <= now).all()
+
+
+def test_record_predictions_uses_server_write_client(monkeypatch):
+    import src.pipeline as pipeline
+
+    predictions = pd.DataFrame([{
+        "match_id": "2026-09-20_E0_T00_T01",
+        "date": pd.Timestamp("2026-09-20"),
+        "league": "E0",
+        "home_team": "T00",
+        "away_team": "T01",
+        "model_p_home": 0.40,
+        "model_p_draw": 0.30,
+        "model_p_away": 0.30,
+        "xg_home": 1.2,
+        "xg_away": 1.0,
+        "odds_home": 2.4,
+        "odds_draw": 3.4,
+        "odds_away": 3.1,
+        "market_p_home": 0.42,
+        "market_p_draw": 0.28,
+        "market_p_away": 0.30,
+        "ev": 0.02,
+        "stake_pct": 0.0,
+    }])
+    settings = {"model": {"xi_decay": 0.0065}}
+    write_client = object()
+
+    monkeypatch.setattr(pipeline, "get_supabase_write_client", lambda: write_client)
+    seen = {}
+
+    def fake_write(rows, client=None):
+        seen["client"] = client
+        return 0
+
+    monkeypatch.setattr(pipeline, "write_predictions", fake_write)
+
+    result = record_predictions_to_supabase(predictions, {}, settings, "test")
+
+    assert result["status"] == "OK"
+    assert seen["client"] is write_client
