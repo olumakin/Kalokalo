@@ -326,7 +326,11 @@ _PUBLIC_LATEST_PREDICTIONS_COLUMNS = (
     "p_home,p_draw,p_away,market_p_draw,lambda_val,mu_val,rho_val,"
     "entry_source,created_at,window_days"
 )
-_ADMIN_LATEST_PREDICTIONS_COLUMNS = _PUBLIC_LATEST_PREDICTIONS_COLUMNS[:-1] + ",stake_shadow,ev_entry,window_days"
+_ADMIN_LATEST_PREDICTIONS_COLUMNS = (
+    "fixture_id,run_id,match_date,league,home_id,away_id,"
+    "p_home,p_draw,p_away,market_p_draw,lambda_val,mu_val,rho_val,"
+    "entry_source,stake_shadow,ev_entry,created_at,window_days"
+)
 
 
 def fetch_latest_predictions(
