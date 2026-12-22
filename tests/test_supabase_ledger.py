@@ -243,6 +243,33 @@ class TestFetchLatestPredictions:
         client = self._client(latest_run_rows=[], run_rows=[])
         assert fetch_latest_predictions(client=client).empty
 
+
+    def test_public_fetch_uses_safe_view_without_admin_fields(self):
+        client = self._client(
+            latest_run_rows=[{"run_id": "run-2"}],
+            run_rows=[{"fixture_id": "a", "run_id": "run-2"}],
+        )
+
+        fetch_latest_predictions(client=client)
+
+        assert client.table.call_args_list[0].args == ("public_predictions",)
+        requested = client.table.return_value.select.call_args_list[-1].args[0]
+        assert "stake_shadow" not in requested
+        assert "ev_entry" not in requested
+
+    def test_admin_fetch_uses_base_table_with_admin_fields(self):
+        client = self._client(
+            latest_run_rows=[{"run_id": "run-2"}],
+            run_rows=[{"fixture_id": "a", "run_id": "run-2"}],
+        )
+
+        fetch_latest_predictions(client=client, include_admin_fields=True)
+
+        assert client.table.call_args_list[0].args == ("predictions",)
+        requested = client.table.return_value.select.call_args_list[-1].args[0]
+        assert "stake_shadow" in requested
+        assert "ev_entry" in requested
+
     def test_latest_run_lookup_failure_returns_empty_dataframe_not_raise(self):
         client = MagicMock()
         client.table.return_value.select.return_value.order.return_value.limit.return_value.execute.side_effect = (
