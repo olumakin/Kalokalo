@@ -312,15 +312,11 @@ def fetch_predictions_since(since: pd.Timestamp, client=None, limit: int = 5000)
     return pd.DataFrame(rows)
 
 
-# Columns app.py's Matchday page actually reads (public cards plus the
-# admin-only shadow-stake expander, which reads from this same frame —
-# stake_shadow/ev_entry are gated by is_admin() in the UI, not excluded
-# here). Narrower than "*", which pulled all ~40 columns including
-# several (git_commit, converged, xi_val, close_*, ...) this page never
-# touches. market_p_draw is the de-vigged market consensus the pipeline
-# already computes (src.pipeline.build_predictions) -- needed publicly
-# now too, for the gate-cleared-league fair-price blend (step 7's
-# draw-only blend test; see app.py's DRAW_BLEND_WEIGHT_BY_LEAGUE).
+# Public Matchday cards use a safe view/projection. Admin-only shadow
+# stake and EV fields are fetched separately with the server-side client
+# and are never included in the public query. market_p_draw is the
+# de-vigged market consensus needed publicly for the gate-cleared-league
+# fair-price blend (see app.py's DRAW_BLEND_WEIGHT_BY_LEAGUE).
 _PUBLIC_LATEST_PREDICTIONS_COLUMNS = (
     "fixture_id,run_id,match_date,league,home_id,away_id,"
     "p_home,p_draw,p_away,market_p_draw,lambda_val,mu_val,rho_val,"
