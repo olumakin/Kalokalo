@@ -366,11 +366,13 @@ status (so the record exists once a league is later approved) — gate
 status only controls whether the admin UI *displays* it, labelled
 "Shadow: not validated".
 
-**Supabase schema.** `src/tracking/supabase_ledger.py` reads through the
-anon/publishable key, but all prediction and settlement writes require a
+**Supabase schema.** `src/tracking/supabase_ledger.py` uses the
+anon/publishable key only for the safe `public_predictions` view. All
+prediction and settlement writes, plus admin ledger reads, require a
 server-side service-role/secret key. Row Level Security grants public
-SELECT only; there are no anon or authenticated INSERT policies. The
-service-role/secret key must never be exposed to browser code. To set up:
+access only to the explicitly safe prediction projection; base ledger
+tables are not publicly readable. The service-role/secret key must never
+be exposed to browser code. To set up:
 
 1. **Fresh Supabase project**: run `supabase/schema.sql` once in the
    SQL Editor (Project → SQL Editor → New query).
@@ -386,9 +388,10 @@ service-role/secret key must never be exposed to browser code. To set up:
    writes. Keep the write key only in environment variables or
    `.streamlit/secrets.toml`; never put it in client-side code.
 3. For an existing project, run `supabase/migrations/0007_lock_down_anon_writes.sql`
-   after the earlier migrations. This removes historical anonymous INSERT
-   policies. A fresh project gets the locked-down policies from
-   `supabase/schema.sql`.
+   and then `supabase/migrations/0008_public_prediction_view.sql`. The
+   first removes historical anonymous INSERT policies; the second removes
+   full-table public reads and creates the safe prediction view. A fresh
+   project gets the locked-down policies from `supabase/schema.sql`.
 
 Requires `supabase==2.31.0`, pinned in `requirements.txt`: the older
 `2.3.0` release validates API keys locally against a hardcoded
