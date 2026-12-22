@@ -1,6 +1,9 @@
 import pandas as pd
 
-from src.ingestion.normalizer import CANONICAL_COLUMNS, normalize_dataframe
+import pytest
+
+from src.ingestion import normalizer
+from src.ingestion.normalizer import CANONICAL_COLUMNS, load_team_mappings, normalize_dataframe, resolve_team
 
 
 def _raw_row(**odds_cols) -> pd.DataFrame:
@@ -52,3 +55,45 @@ class TestNormalizeDataframe:
         assert list(out.columns) == CANONICAL_COLUMNS
         row = out.iloc[0]
         assert (row["home_goals"], row["away_goals"], row["result"]) == (2, 1, "H")
+
+
+class TestResolveTeam:
+    # Names as The Odds API sends them, which football-data.co.uk spells
+    # differently. Before this matching, each fell back to a code the
+    # results data never uses, so the model rated the club as unseen.
+    @pytest.mark.parametrize("league,name,code", [
+        ("D1", "1. FC Köln", "KOL"),
+        ("D1", "VfB Stuttgart", "STU"),
+        ("D1", "FSV Mainz 05", "MAI"),
+        ("D1", "FC Schalke 04", "SCH"),
+        ("D1", "Borussia Monchengladbach", "MGL"),
+        ("E0", "Brighton and Hove Albion", "BHA"),
+        ("F1", "AS Monaco", "MON"),
+        ("I1", "AS Roma", "ROM"),
+        ("SP1", "Atlético Madrid", "ATM"),
+        ("SP1", "CA Osasuna", "OSA"),
+        ("SP1", "Málaga", "MLG"),
+    ])
+    def test_feed_names_match_results_codes(self, league, name, code):
+        assert resolve_team(name, league, load_team_mappings()) == code
+
+    def test_malaga_and_mallorca_are_different_clubs(self):
+        m = load_team_mappings()
+        assert resolve_team("Malaga", "SP1", m) != resolve_team("Mallorca", "SP1", m)
+
+    def test_fallback_never_reuses_another_clubs_code(self):
+        m = {"SP1": {"Mallorca": "MAL"}}
+        assert resolve_team("Malmo", "SP1", m) == "MALMO"
+
+    def test_fallback_keeps_short_slug_when_free(self):
+        assert resolve_team("Wrexham", "E0", {"E0": {"Arsenal": "ARS"}}) == "WRE"
+
+    def test_ambiguous_normalized_alias_is_not_resolved(self):
+        m = {"SP1": {"FC Foo": "AAA", "Foo": "BBB"}}
+        assert resolve_team("SC Foo", "SP1", m) not in {"AAA", "BBB"}
+
+    def test_config_has_no_ambiguous_aliases(self):
+        m = load_team_mappings()
+        for league, league_map in m.items():
+            index = normalizer._normalized_index(league_map)
+            assert [k for k, v in index.items() if v is None] == [], league

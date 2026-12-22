@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from pathlib import Path
 
 import pandas as pd
@@ -33,18 +34,65 @@ def load_team_mappings(path: Path = TEAM_MAPPINGS_PATH) -> dict:
         return json.load(f)
 
 
+# Club-type prefixes/suffixes that sources add or omit inconsistently
+# ("VfB Stuttgart" vs "Stuttgart", "AS Roma" vs "Roma"). Dropped, along
+# with any all-digit token ("1. FC Köln", "Schalke 04"), before matching.
+_GENERIC_TOKENS = {
+    "fc", "cf", "afc", "ac", "as", "sc", "rc", "rcd", "ca", "cd", "ud", "sd", "ss", "ssc", "us",
+    "sv", "vfb", "vfl", "fsv", "tsg", "ogc", "aj", "osc", "sco", "estac",
+}
+
+_normalized_cache: dict[int, tuple[dict, dict[str, str | None]]] = {}
+_warned: set[tuple[str, str]] = set()
+
+
+def _normalize_name(name: str) -> str:
+    text = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    text = text.replace("&", " and ")
+    text = "".join(ch if ch.isalnum() else " " for ch in text)
+    tokens = [t for t in text.split() if t not in _GENERIC_TOKENS and not t.isdigit()]
+    return " ".join(tokens)
+
+
+def _normalized_index(league_map: dict) -> dict[str, str | None]:
+    """Normalized alias -> code, built once per mapping dict. A normalized
+    form shared by aliases of two different codes maps to None, so it is
+    never resolved to the wrong club."""
+    cached = _normalized_cache.get(id(league_map))
+    if cached is not None and cached[0] is league_map:
+        return cached[1]
+    index: dict[str, str | None] = {}
+    for alias, code in league_map.items():
+        key = _normalize_name(alias)
+        index[key] = code if index.get(key, code) == code else None
+    _normalized_cache[id(league_map)] = (league_map, index)
+    return index
+
+
 def resolve_team(name: str, league: str, mappings: dict) -> str:
     """Map a raw source team name to its canonical code.
 
-    Falls back to an uppercased slug (and logs a warning) for names not
-    present in config/team_mappings.json, so the optimizer still treats
-    an unmapped team as a single stable entity rather than crashing.
+    Tries the exact name, then a normalized form (accents, case,
+    punctuation and club-type prefixes ignored), so "1. FC Köln" from the
+    odds feed and "FC Koln" from football-data.co.uk land on the same
+    code. An unmapped name falls back to a slug, logged once; the slug
+    never reuses another club's code (Malaga's "MAL" used to merge it
+    into Mallorca), so an unmapped team is at worst a new team, not
+    silently another one.
     """
     league_map = mappings.get(league, {})
     if name in league_map:
         return league_map[name]
-    fallback = "".join(ch for ch in name.upper() if ch.isalnum())[:3] or "UNK"
-    logger.warning("No canonical mapping for %r in league %s; using fallback %r", name, league, fallback)
+    code = _normalized_index(league_map).get(_normalize_name(name))
+    if code:
+        return code
+    slug = "".join(ch for ch in name.upper() if ch.isalnum()) or "UNK"
+    fallback = slug[:3]
+    if fallback in set(league_map.values()):
+        fallback = slug
+    if (league, name) not in _warned:
+        _warned.add((league, name))
+        logger.warning("No canonical mapping for %r in league %s; using fallback %r", name, league, fallback)
     return fallback
 
 
