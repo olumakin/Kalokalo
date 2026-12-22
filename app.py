@@ -211,8 +211,8 @@ def _format_age(delta: pd.Timedelta) -> str:
 
 
 @st.cache_data(show_spinner=False, ttl="2m")
-def _cached_latest_predictions() -> pd.DataFrame:
-    return fetch_latest_predictions()
+def _cached_latest_predictions(admin: bool = False) -> pd.DataFrame:
+    return fetch_latest_predictions(include_admin_fields=admin)
 
 
 @st.cache_data(show_spinner=False, ttl="2m")
@@ -415,7 +415,7 @@ with c_title:
     st.title("⚽ Matchday Score Predictor")
     st.caption("Algorithmic scoreline forecasts and deadlock analysis across Europe's top divisions.")
 
-predictions = _cached_latest_predictions()
+predictions = _cached_latest_predictions(admin)
 
 if predictions.empty:
     st.info("No predictions published yet. Check back after the next admin run.")
