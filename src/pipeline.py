@@ -252,6 +252,37 @@ def record_predictions_to_supabase(
     return {"run_id": run_id, "status": status, "failed": failed}
 
 
+def settle_finished_fixtures(leagues: list[str], settings: dict, client=None) -> dict:
+    """Record results for every past fixture in this season's ledger that
+    football-data.co.uk has published, so the Ledger dashboard is current
+    after each pipeline run without anyone pressing a button.
+
+    Never raises: a results-feed or Supabase problem must not fail a run
+    whose predictions were already saved. Returns {"settled", "status"}.
+    """
+    from src.ingestion.historical import current_season_start, fetch_recent_results
+    from src.tracking.supabase_ledger import (
+        auto_settle_predictions, fetch_predictions_since, latest_settlement_by_fixture, write_settlement,
+    )
+
+    try:
+        client = client or get_supabase_write_client()
+        if client is None:
+            return {"settled": 0, "status": "Not configured"}
+        predictions = fetch_predictions_since(current_season_start(), client=client)
+        if predictions.empty:
+            return {"settled": 0, "status": "no predictions this season"}
+        settlements = latest_settlement_by_fixture(client=client, limit=5000)
+        settled_ids = set(settlements["fixture_id"]) if not settlements.empty else set()
+        to_settle = auto_settle_predictions(predictions, settled_ids, fetch_recent_results(leagues, settings))
+        settled = sum(write_settlement(**s, client=client) for s in to_settle)
+        status = "OK" if settled == len(to_settle) else f"{len(to_settle) - settled} settlement(s) failed"
+        return {"settled": settled, "status": status}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Auto-settlement failed: %s", exc)
+        return {"settled": 0, "status": f"failed: {exc}"}
+
+
 def run(
     fixtures_path: str, leagues: list[str], seasons_back: int,
     settings_path: str | None = None, window_days: int | None = None,

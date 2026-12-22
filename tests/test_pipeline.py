@@ -272,3 +272,34 @@ def test_record_predictions_uses_server_write_client(monkeypatch):
 
     assert result["status"] == "OK"
     assert seen["client"] is write_client
+
+
+class TestSettleFinishedFixtures:
+    def test_writes_settlements_for_published_results(self, monkeypatch):
+        import src.ingestion.historical as historical
+        import src.tracking.supabase_ledger as ledger
+        from src.pipeline import settle_finished_fixtures
+
+        preds = pd.DataFrame([{"fixture_id": "2026-10-01_E0_ARS_CHE", "league": "E0", "home_id": "ARS",
+                               "away_id": "CHE", "match_date": "2026-10-01T15:00:00+00:00"}])
+        results = pd.DataFrame([{"date": "2026-10-01", "league": "E0", "home_team": "ARS", "away_team": "CHE",
+                                 "home_goals": 1, "away_goals": 1, "result": "D"}])
+        written = []
+        monkeypatch.setattr(ledger, "fetch_predictions_since", lambda since, client=None: preds)
+        monkeypatch.setattr(ledger, "latest_settlement_by_fixture", lambda client=None, limit=0: pd.DataFrame())
+        monkeypatch.setattr(historical, "fetch_recent_results", lambda leagues, settings: results)
+        monkeypatch.setattr(ledger, "write_settlement", lambda client=None, **s: written.append(s) or True)
+
+        out = settle_finished_fixtures(["E0"], {}, client=object())
+        assert out == {"settled": 1, "status": "OK"}
+        assert written[0]["fixture_id"] == "2026-10-01_E0_ARS_CHE" and written[0]["actual_result"] == "D"
+
+    def test_never_raises(self, monkeypatch):
+        import src.tracking.supabase_ledger as ledger
+        from src.pipeline import settle_finished_fixtures
+
+        def boom(*a, **k):
+            raise RuntimeError("feed down")
+        monkeypatch.setattr(ledger, "fetch_predictions_since", boom)
+        out = settle_finished_fixtures(["E0"], {}, client=object())
+        assert out["settled"] == 0 and "feed down" in out["status"]

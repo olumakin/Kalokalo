@@ -1,14 +1,18 @@
-"""Prediction Ledger — audit trail and outcome reconciliation. Admin only."""
+"""Ledger dashboard -- is the High Draw Likelihood flag beating the bookmakers? Admin only.
+
+Results are settled automatically on every pipeline run (app.py ->
+src.pipeline.settle_finished_fixtures), so this page only reads.
+"""
 from __future__ import annotations
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from src.ingestion.historical import current_season_start, fetch_recent_results, load_settings
+from src.ingestion.historical import current_season_start
+from src.tracking.draw_dashboard import by_league, high_draw_cohort, luck_status, scorecard
 from src.tracking.supabase_ledger import (
-    auto_settle_predictions,
     fetch_predictions_since,
-    high_draw_likelihood_results,
     is_ledger_online,
     latest_settlement_by_fixture,
     ledger_export,
@@ -19,174 +23,165 @@ from src.webapp.auth import require_admin
 st.set_page_config(page_title="DVPE — Ledger", page_icon="📒", layout="wide")
 require_admin()
 
-st.title("Prediction Ledger")
-st.caption("This season's predictions, for post-hoc calibration and CLV audit.")
-
-# Must match app.py's HIGH_TIE_P_DRAW -- the same threshold driving the
-# "HIGH DRAW LIKELIHOOD" / "HIGH TIE POTENTIAL" badge on the Matchday page.
+# Must match app.py's HIGH_TIE_P_DRAW -- the threshold behind the
+# "HIGH DRAW LIKELIHOOD" badge on the Matchday page.
 HIGH_TIE_P_DRAW = 0.275
+
+# Reference palette (dataviz skill, references/palette.md): slot 1 blue for
+# the model's own results, slot 2 orange for the bookmakers' benchmark.
+BLUE, ORANGE = "#257de0", "#f47230"
+LEAGUE_NAMES = {"E0": "Premier League", "SP1": "La Liga", "I1": "Serie A", "D1": "Bundesliga", "F1": "Ligue 1"}
+
+st.title("High Draw Likelihood scorecard")
+st.caption(
+    f"This season's matches the model flagged (forecast draw ≥ {HIGH_TIE_P_DRAW:.1%}), graded against real results "
+    "and the bookmakers' odds. Results update automatically each time the pipeline runs."
+)
 
 ledger_online = is_ledger_online()
 if not ledger_online:
-    st.error("🔴 Ledger offline — Supabase is unreachable. Settlement is disabled until it recovers.")
+    st.error("🔴 Ledger offline — Supabase is unreachable.")
 
 season_start = current_season_start()
-
-# Scoped by match_date (the actual fixture date), not created_at / a row
-# count -- fetch_predictions's old 500-most-recent-logged cap could
-# silently drop earlier-season fixtures behind more recent pipeline
-# runs while still showing a count that looked complete.
-df = fetch_predictions_since(season_start)
-
-if df.empty:
+predictions = fetch_predictions_since(season_start)
+if predictions.empty:
     st.info("No predictions logged this season yet. Run the pipeline on the **Matchday** page.")
     st.stop()
-
-df["created_at"] = pd.to_datetime(df["created_at"])
-df["staked"] = df["stake_shadow"].fillna(0) > 0
-
-# predictions.actual_home_goals is never populated by this app (settling a
-# fixture only ever inserts into `settlements`, never touches `predictions`
-# — see write_settlement's docstring) — "settled" has to come from whether
-# a settlements row actually exists for this fixture, not from that column.
 settlements = latest_settlement_by_fixture(limit=5000)
-settled_fixture_ids = set(settlements["fixture_id"]) if not settlements.empty else set()
-df["settled"] = df["fixture_id"].isin(settled_fixture_ids)
+
+cohort = high_draw_cohort(predictions, settlements, HIGH_TIE_P_DRAW, since=season_start)
+if cohort.empty:
+    st.info("No settled High Draw Likelihood matches this season yet.")
+    st.stop()
+card = scorecard(cohort)
 
 # --------------------------------------------------------------------------
-# Filters
+# Tiles
 # --------------------------------------------------------------------------
-with st.sidebar:
-    st.header("Filters")
-    leagues = sorted(df["league"].dropna().unique().tolist())
-    league_filter = st.multiselect("League", leagues, default=leagues)
-    staked_only = st.checkbox("Shadow-staked only", value=False)
+t1, t2, t3, t4 = st.columns(4)
+t1.metric("Hit rate", f"{card['hit_rate']:.0%}", help=f"{card['draws']} draws in {card['n']} flagged matches. "
+          f"The model's average draw forecast was {card['avg_forecast']:.0%}.")
+t1.caption(f"{card['draws']} of {card['n']} matches")
+t2.metric("Draws vs bookmakers", f"{card['priced_draws']} vs {card['expected_draws']:.0f}",
+          help="Actual draws against the number the bookmakers' odds implied, over the "
+               f"{card['n_priced']} matches with a saved draw price.")
+t2.caption(f"over {card['n_priced']} priced matches")
+t3.metric("Profit", f"{card['units']:+.1f} units",
+          help="Return from staking 1 unit on the draw in every priced flagged match.")
+t3.caption(f"{card['roi']:+.0%} return per stake")
+icon, label = luck_status(card["p_luck"])
+t4.metric("Chance it's luck", f"{card['p_luck']:.0%}",
+          help="Chance of at least this many draws if the bookmakers' odds were exactly right.")
+t4.caption(f"{icon} {label}")
 
-filtered = df[df["league"].isin(league_filter)] if league_filter else df
-if staked_only:
-    filtered = filtered[filtered["staked"]]
+# --------------------------------------------------------------------------
+# Charts
+# --------------------------------------------------------------------------
+c_left, c_right = st.columns([3, 2])
 
-c1, c2, c3 = st.columns(3)
-c1.metric("Predictions logged", len(df))
-c2.metric("Shadow-staked", int(df["staked"].sum()))
-c3.metric("Pipeline runs", df["run_id"].nunique())
+with c_left:
+    st.subheader("Profit across the season")
+    # One point per matchday: several matches share a kick-off date, and a
+    # per-match line just zig-zags vertically within the day.
+    priced = cohort[cohort["units"].notna()].copy()
+    priced["Date"] = priced["match_date"].dt.tz_localize(None).dt.normalize()
+    daily = priced.groupby("Date").agg(
+        matches=("units", "size"), draws=("was_draw", "sum"), units=("units", "sum"),
+    ).reset_index()
+    daily["cumulative"] = daily["units"].cumsum()
+    base = alt.Chart(daily).encode(
+        x=alt.X("Date:T", title=None, axis=alt.Axis(format="%d %b", grid=False)),
+        y=alt.Y("cumulative:Q", title="Units (cumulative)"),
+    )
+    line = base.mark_line(color=BLUE, strokeWidth=2)
+    points = base.mark_circle(color=BLUE, size=64)
+    hover = base.mark_circle(size=400, opacity=0).encode(tooltip=[
+        alt.Tooltip("Date:T", format="%d %b %Y"), alt.Tooltip("matches:Q", title="Flagged matches"),
+        alt.Tooltip("draws:Q", title="Draws"), alt.Tooltip("units:Q", title="That day", format="+.2f"),
+        alt.Tooltip("cumulative:Q", title="Season so far", format="+.2f"),
+    ])
+    zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#999999", strokeWidth=1).encode(y="y:Q")
+    st.altair_chart((zero + line + points + hover).properties(height=320), use_container_width=True)
 
-st.divider()
-st.subheader("High Draw Likelihood vs. actual result (this season)")
+with c_right:
+    st.subheader("Draws by league")
+    lg = by_league(cohort)
+    lg["League"] = lg["league"].map(LEAGUE_NAMES).fillna(lg["league"])
+    long = pd.concat([
+        lg.assign(Series="Actual draws", value=lg["draws"]),
+        lg.assign(Series="Bookmakers expected", value=lg["expected"]),
+    ])
+    color = alt.Color("Series:N", scale=alt.Scale(domain=["Actual draws", "Bookmakers expected"], range=[BLUE, ORANGE]),
+                      legend=alt.Legend(orient="top", title=None))
+    y = alt.Y("League:N", sort=lg["League"].tolist(), title=None)
+    tip = ["League:N", alt.Tooltip("matches:Q", title="Priced matches"), alt.Tooltip("draws:Q", title="Actual draws"),
+           alt.Tooltip("expected:Q", title="Bookmakers expected", format=".1f"),
+           alt.Tooltip("units:Q", title="Units", format="+.1f")]
+    bars = alt.Chart(long).transform_filter(alt.datum.Series == "Actual draws").mark_bar(
+        cornerRadiusEnd=4, height=18).encode(x=alt.X("value:Q", title="Draws"), y=y, color=color, tooltip=tip)
+    ticks = alt.Chart(long).transform_filter(alt.datum.Series == "Bookmakers expected").mark_tick(
+        thickness=3, size=26).encode(x="value:Q", y=y, color=color, tooltip=tip)
+    st.altair_chart((bars + ticks).properties(height=320), use_container_width=True)
 
-results_df = high_draw_likelihood_results(df, settlements, HIGH_TIE_P_DRAW, since=season_start)
-if results_df.empty:
-    st.caption("No settled High Draw Likelihood fixtures this season yet.")
-else:
-    n = len(results_df)
-    hits = int(results_df["was_draw"].sum())
-    st.metric("Hit rate", f"{hits / n:.1%}", help=f"{hits} of {n}")
+# --------------------------------------------------------------------------
+# Recent matches
+# --------------------------------------------------------------------------
+st.subheader("Latest flagged matches")
+recent = cohort.sort_values("match_date", ascending=False).head(10)
+st.dataframe(
+    pd.DataFrame({
+        "Date": recent["match_date"].dt.strftime("%d %b"),
+        "League": recent["league"].map(LEAGUE_NAMES).fillna(recent["league"]),
+        "Match": recent["home_id"] + " v " + recent["away_id"],
+        "Model draw %": recent["p_draw"],
+        "Bookmakers draw %": recent["market_p_draw"],
+        "Draw price": recent["entry_draw"],
+        "Result": recent["was_draw"].map({True: "✅ Draw", False: "❌ No draw"}),
+        "Units": recent["units"],
+    }).style.format({"Model draw %": "{:.0%}", "Bookmakers draw %": "{:.0%}", "Draw price": "{:.2f}",
+                     "Units": "{:+.2f}"}, na_rep="–"),
+    use_container_width=True, hide_index=True,
+)
 
-    table = results_df.rename(columns={
-        "match_date": "Date", "league": "League", "home_id": "Home", "away_id": "Away",
-        "p_draw": "Forecast P(Draw)", "actual_result": "Actual result", "was_draw": "Draw?",
-    })
-    table["Date"] = table["Date"].dt.strftime("%d %b %Y")
-    st.dataframe(
-        table.style.format({"Forecast P(Draw)": "{:.1%}"}), use_container_width=True, hide_index=True,
+# --------------------------------------------------------------------------
+# Audit: full record, downloads, manual correction
+# --------------------------------------------------------------------------
+with st.expander("Full record, downloads and manual correction"):
+    st.download_button(
+        "Flagged matches (CSV)", cohort.to_csv(index=False).encode("utf-8"),
+        file_name="dvpe_high_draw_likelihood.csv", mime="text/csv",
+    )
+    st.download_button(
+        "All forecasts, one row per match (CSV)",
+        ledger_export(predictions, settlements).to_csv(index=False).encode("utf-8"),
+        file_name="dvpe_ledger_by_match.csv", mime="text/csv",
+    )
+    st.download_button(
+        "Every logged forecast (CSV)", predictions.to_csv(index=False).encode("utf-8"),
+        file_name="dvpe_ledger_all.csv", mime="text/csv",
     )
 
-st.subheader(f"Ledger entries ({len(filtered)})")
-display_cols = [
-    "created_at", "fixture_id", "league", "home_id", "away_id",
-    "p_home", "p_draw", "p_away", "entry_draw", "market_p_draw", "ev_entry",
-    "stake_shadow", "qualified" if "qualified" in filtered.columns else "run_id",
-]
-display_cols = [c for c in display_cols if c in filtered.columns]
-friendly_names = {
-    "created_at": "Logged at", "fixture_id": "Fixture", "league": "League", "home_id": "Home", "away_id": "Away",
-    "p_home": "P(Home)", "p_draw": "P(Draw)", "p_away": "P(Away)", "entry_draw": "Entry odds (draw)",
-    "market_p_draw": "Market P(Draw)", "ev_entry": "EV", "stake_shadow": "Shadow stake",
-    "qualified": "Qualified", "run_id": "Run",
-}
-ledger_display = filtered[display_cols].sort_values("created_at", ascending=False).rename(columns=friendly_names)
-pct_fmt = {friendly_names[c]: "{:.1%}" for c in ["p_home", "p_draw", "p_away", "market_p_draw", "stake_shadow"] if c in display_cols}
-if "ev_entry" in display_cols:
-    pct_fmt[friendly_names["ev_entry"]] = "{:+.1%}"
-if "entry_draw" in display_cols:
-    pct_fmt[friendly_names["entry_draw"]] = "{:.2f}"
-st.dataframe(ledger_display.style.format(pct_fmt), use_container_width=True, height=420)
-
-dl1, dl2, dl3 = st.columns(3)
-dl1.download_button(
-    "Download (CSV, one row per match)",
-    ledger_export(filtered, settlements).to_csv(index=False).encode("utf-8"),
-    file_name="dvpe_ledger_by_match.csv", mime="text/csv",
-)
-dl2.download_button(
-    "Download (CSV, every logged forecast)", filtered.to_csv(index=False).encode("utf-8"),
-    file_name="dvpe_ledger_all.csv", mime="text/csv",
-)
-dl3.download_button(
-    "Download (CSV, High Draw Likelihood cohort only)",
-    results_df.to_csv(index=False).encode("utf-8"),
-    file_name="dvpe_high_draw_likelihood.csv", mime="text/csv",
-    disabled=results_df.empty,
-)
-
-# --------------------------------------------------------------------------
-# Settlement — appends to `settlements`, never touches `predictions`.
-# --------------------------------------------------------------------------
-st.divider()
-st.subheader("Auto-settle finished fixtures")
-st.caption("Pulls recent results from football-data.co.uk and settles any fixture whose match date has passed.")
-
-if st.button("Check for results", disabled=not ledger_online):
-    recent_results = fetch_recent_results(leagues, load_settings())
-    to_settle = auto_settle_predictions(df, settled_fixture_ids, recent_results)
-    if not to_settle:
-        st.info("No new results to settle.")
+    st.markdown("**Record a result by hand** — only for a match the automatic check can't find.")
+    settled_ids = set(settlements["fixture_id"]) if not settlements.empty else set()
+    match_dates = pd.to_datetime(predictions["match_date"], utc=True)
+    open_ids = sorted(predictions.loc[
+        ~predictions["fixture_id"].isin(settled_ids) & (match_dates < pd.Timestamp.now(tz="UTC")), "fixture_id",
+    ].dropna().unique().tolist())
+    if not open_ids:
+        st.caption("Every past match already has a result.")
     else:
-        settled = sum(write_settlement(**s) for s in to_settle)
-        st.success(f"Settled {settled} of {len(to_settle)} fixtures.")
-        st.rerun()
-
-st.divider()
-st.subheader("Reconcile an outcome")
-st.caption(
-    "Backfill the actual result for a previously logged prediction. This appends a row to "
-    "the `settlements` table — it never modifies the original prediction."
-)
-
-open_entries = df[~df["settled"]]
-if open_entries.empty:
-    st.caption("No open (unsettled) entries.")
-else:
-    fixture_ids = sorted(open_entries["fixture_id"].dropna().unique().tolist())
-    fixture_id = st.selectbox("Fixture", fixture_ids)
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        home_goals = st.number_input("Home goals", min_value=0, max_value=15, value=1, step=1)
-    with col2:
-        away_goals = st.number_input("Away goals", min_value=0, max_value=15, value=1, step=1)
-    with col3:
-        closing_odds_draw = st.number_input(
-            "Closing draw odds (optional, for CLV)", min_value=0.0, value=0.0, step=0.01,
-            help="Leave at 0 to skip.",
-        )
-
-    if st.button("Record outcome", type="primary", disabled=not ledger_online):
-        actual_result = "D" if home_goals == away_goals else ("H" if home_goals > away_goals else "A")
-        try:
-            settled_by = st.user.email if st.user.is_logged_in else None
-        except Exception:  # noqa: BLE001
-            settled_by = None
-        ok = write_settlement(
-            fixture_id=fixture_id,
-            home_goals=int(home_goals),
-            away_goals=int(away_goals),
-            actual_result=actual_result,
-            closing_odds_draw=closing_odds_draw or None,
-            settled_by=settled_by,
-        )
-        if ok:
-            st.success(f"Recorded {fixture_id}: {home_goals}-{away_goals}")
-            st.rerun()
-        else:
-            st.error("Settlement write failed — Supabase may be unreachable. See logs.")
+        fixture_id = st.selectbox("Match", open_ids)
+        g1, g2 = st.columns(2)
+        home_goals = g1.number_input("Home goals", min_value=0, max_value=15, value=1, step=1)
+        away_goals = g2.number_input("Away goals", min_value=0, max_value=15, value=1, step=1)
+        if st.button("Save result", disabled=not ledger_online):
+            actual = "D" if home_goals == away_goals else ("H" if home_goals > away_goals else "A")
+            try:
+                settled_by = st.user.email if st.user.is_logged_in else None
+            except Exception:  # noqa: BLE001
+                settled_by = None
+            if write_settlement(fixture_id=fixture_id, home_goals=int(home_goals), away_goals=int(away_goals),
+                                actual_result=actual, settled_by=settled_by):
+                st.rerun()
+            else:
+                st.error("Save failed — Supabase may be unreachable.")

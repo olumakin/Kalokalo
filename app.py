@@ -28,7 +28,13 @@ from src.ingestion.odds_feed import (
     get_upcoming_fixtures,
 )
 from src.models.simulator import build_score_matrix, top_scorelines
-from src.pipeline import build_predictions, fit_model, load_historical_matches, record_predictions_to_supabase
+from src.pipeline import (
+    build_predictions,
+    fit_model,
+    load_historical_matches,
+    record_predictions_to_supabase,
+    settle_finished_fixtures,
+)
 from src.tracking.supabase_ledger import fetch_gate_status, fetch_latest_predictions, is_ledger_online
 from src.webapp.auth import is_admin
 
@@ -403,7 +409,15 @@ if admin and run_clicked:
         st.error(f"Supabase write failed: {result['status']}. Predictions were NOT updated — retry once resolved.")
         st.stop()
 
-    st.success(f"Recorded {len(predictions_out)} predictions to Supabase (run {result['run_id'][:8]}...).")
+    with st.spinner("Checking for finished matches..."):
+        settle = settle_finished_fixtures(fixture_leagues, settings)
+    if settle["status"] != "OK" and settle["status"] != "no predictions this season":
+        st.warning(f"Results check: {settle['status']}. Predictions were saved.")
+
+    st.success(
+        f"Recorded {len(predictions_out)} predictions to Supabase (run {result['run_id'][:8]}...); "
+        f"settled {settle['settled']} finished match(es)."
+    )
     _cached_latest_predictions.clear()
     st.rerun()
 

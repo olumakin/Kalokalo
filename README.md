@@ -76,9 +76,14 @@ admin auth" below):
   walk-forward engine over the admin's last-loaded history and reports
   log-loss, Brier score, flat-stake ROI, max drawdown, and a
   calibration curve.
-- **Ledger** (`pages/3_Ledger.py`, admin-only) — full prediction audit
-  trail from Supabase with filters, and a form to record a settlement
-  (`settlements` table — never modifies the original `predictions` row).
+- **Ledger** (`pages/3_Ledger.py`, admin-only) — High Draw Likelihood
+  scorecard: hit rate, draws vs the bookmakers' expected draws,
+  flat-stake profit and the chance the edge is luck, a season profit
+  chart, draws by league and the latest flagged matches. Results are
+  settled automatically on every pipeline run
+  (`src.pipeline.settle_finished_fixtures`); downloads and a manual
+  result form sit in a collapsed audit section (`settlements` table —
+  never modifies the original `predictions` row).
 - **Terms of Use** (`pages/4_Terms.py`, public) — placeholder legal
   text, clearly marked pending review.
 
