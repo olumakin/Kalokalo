@@ -116,17 +116,21 @@ CREATE INDEX idx_predictions_created_at_desc ON predictions (created_at DESC);
 CREATE INDEX idx_predictions_run_id ON predictions (run_id);
 CREATE INDEX idx_settlements_fixture_id ON settlements (fixture_id);
 
--- Public clients may read the ledger, but only the server-side
--- service-role/secret key may write it. Service-role access bypasses RLS;
--- there are deliberately no INSERT, UPDATE, or DELETE policies for anon
--- or authenticated roles.
+-- Public clients read only the deliberately safe projection below. The
+-- base ledger tables have no anon/authenticated SELECT, INSERT, UPDATE, or
+-- DELETE policies; the server-side service-role/secret key bypasses RLS.
 ALTER TABLE predictions ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow anon select" ON predictions FOR SELECT TO anon USING (true);
-
 ALTER TABLE settlements ENABLE ROW LEVEL SECURITY;
-CREATE POLICY "Allow anon select" ON settlements FOR SELECT TO anon USING (true);
-
 ALTER TABLE gate_status ENABLE ROW LEVEL SECURITY;
+
+CREATE VIEW public_predictions AS
+SELECT
+    fixture_id, run_id, match_date, league, home_id, away_id,
+    p_home, p_draw, p_away, market_p_draw,
+    lambda_val, mu_val, rho_val, entry_source, created_at, window_days
+FROM predictions;
+
+GRANT SELECT ON public_predictions TO anon;
 CREATE POLICY "Allow anon select" ON gate_status FOR SELECT TO anon USING (true);
 
 INSERT INTO gate_status (league_code, status) VALUES
