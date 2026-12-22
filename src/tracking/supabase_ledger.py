@@ -267,7 +267,7 @@ def fetch_predictions(client=None, limit: int = 500) -> pd.DataFrame:
     empty DataFrame (logged warning, never raises) if the client is
     unavailable or the query fails, so a ledger outage degrades the
     page to "no entries yet" rather than a crash."""
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return pd.DataFrame()
 
@@ -291,7 +291,7 @@ def fetch_predictions_since(since: pd.Timestamp, client=None, limit: int = 5000)
     page's High Draw Likelihood tracker). Returns an empty DataFrame
     (logged warning, never raises) if the client is unavailable or the
     query fails."""
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return pd.DataFrame()
 
@@ -321,14 +321,17 @@ def fetch_predictions_since(since: pd.Timestamp, client=None, limit: int = 5000)
 # already computes (src.pipeline.build_predictions) -- needed publicly
 # now too, for the gate-cleared-league fair-price blend (step 7's
 # draw-only blend test; see app.py's DRAW_BLEND_WEIGHT_BY_LEAGUE).
-_LATEST_PREDICTIONS_COLUMNS = (
+_PUBLIC_LATEST_PREDICTIONS_COLUMNS = (
     "fixture_id,run_id,match_date,league,home_id,away_id,"
     "p_home,p_draw,p_away,market_p_draw,lambda_val,mu_val,rho_val,"
-    "entry_source,stake_shadow,ev_entry,created_at,window_days"
+    "entry_source,created_at,window_days"
 )
+_ADMIN_LATEST_PREDICTIONS_COLUMNS = _PUBLIC_LATEST_PREDICTIONS_COLUMNS[:-1] + ",stake_shadow,ev_entry,window_days"
 
 
-def fetch_latest_predictions(client=None, limit: int = 1000) -> pd.DataFrame:
+def fetch_latest_predictions(
+    client=None, limit: int = 1000, include_admin_fields: bool = False,
+) -> pd.DataFrame:
     """Read only the most recent pipeline run's predictions — the
     public Matchday page's sole data source; it never fits a model or
     calls a data feed itself.
@@ -338,12 +341,16 @@ def fetch_latest_predictions(client=None, limit: int = 1000) -> pd.DataFrame:
     then only that run's rows, selecting only the columns app.py
     actually uses rather than every column in the table.
     """
-    client = client or get_supabase_client()
+    if client is None:
+        client = get_supabase_write_client() if include_admin_fields else get_supabase_client()
     if client is None:
         return pd.DataFrame()
 
+    table_name = "predictions" if include_admin_fields else "public_predictions"
+    columns = _ADMIN_LATEST_PREDICTIONS_COLUMNS if include_admin_fields else _PUBLIC_LATEST_PREDICTIONS_COLUMNS
+
     try:
-        latest = client.table("predictions").select("run_id").order("created_at", desc=True).limit(1).execute()
+        latest = client.table(table_name).select("run_id").order("created_at", desc=True).limit(1).execute()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Supabase latest-run lookup failed: %s", exc)
         return pd.DataFrame()
@@ -355,8 +362,8 @@ def fetch_latest_predictions(client=None, limit: int = 1000) -> pd.DataFrame:
 
     try:
         resp = (
-            client.table("predictions")
-            .select(_LATEST_PREDICTIONS_COLUMNS)
+            client.table(table_name)
+            .select(columns)
             .eq("run_id", latest_run_id)
             .limit(limit)
             .execute()
@@ -381,7 +388,7 @@ def fetch_settlements(client=None, limit: int = 500) -> pd.DataFrame:
     latest_settlement_by_fixture() below rather than assume one row per
     fixture_id here.
     """
-    client = client or get_supabase_client()
+    client = client or get_supabase_write_client()
     if client is None:
         return pd.DataFrame()
 
