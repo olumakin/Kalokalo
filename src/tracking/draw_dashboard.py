@@ -97,6 +97,11 @@ def scorecard(cohort: pd.DataFrame) -> dict:
         "units": float(priced["units"].sum()),
         "roi": float(priced["units"].sum()) / n_priced if n_priced else float("nan"),
         "p_luck": prob_at_least(priced_draws, priced["market_p_draw"]) if n_priced else float("nan"),
+        # Benchmarks for the hit rate: the bookmakers' average draw
+        # probability, and the hit rate at which a flat 1-unit stake
+        # breaks even at the average saved price (h * mean odds = 1).
+        "market_rate": float(priced["market_p_draw"].mean()) if n_priced else float("nan"),
+        "break_even": float(1 / priced["entry_draw"].mean()) if n_priced else float("nan"),
     }
 
 
@@ -124,5 +129,5 @@ def luck_status(p_luck: float) -> tuple[str, str]:
     if p_luck < 0.05:
         return "🟢", "Unlikely to be luck (below 5%)"
     if p_luck < 0.20:
-        return "🟡", "Promising, not yet proven (5–20%)"
+        return "🟡", "Promising, not yet proven"
     return "🔴", "Could easily be luck (above 20%)"

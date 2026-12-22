@@ -77,9 +77,13 @@ admin auth" below):
   log-loss, Brier score, flat-stake ROI, max drawdown, and a
   calibration curve.
 - **Ledger** (`pages/3_Ledger.py`, admin-only) — High Draw Likelihood
-  scorecard: hit rate, draws vs the bookmakers' expected draws,
-  flat-stake profit and the chance the edge is luck, a season profit
-  chart, draws by league and the latest flagged matches. Results are
+  scorecard: four full-season tiles (net profit with sparkline, hit rate
+  against the bookmakers' rate and break-even, draws vs bookmakers, and
+  the chance the edge is luck), a season profit chart, actual vs expected
+  draws by league, and a searchable table of flagged matches. League and
+  date filters change the charts and table only; the threshold is fixed
+  and the tiles always cover the whole season, because the luck figure is
+  only valid for the pre-declared cohort. Results are
   settled automatically on every pipeline run
   (`src.pipeline.settle_finished_fixtures`); downloads and a manual
   result form sit in a collapsed audit section (`settlements` table —

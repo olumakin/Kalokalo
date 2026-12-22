@@ -78,6 +78,7 @@ class TestScorecard:
         assert card["expected_draws"] == pytest.approx(0.5)
         assert card["units"] == pytest.approx(2.0) and card["roi"] == pytest.approx(1.0)
         assert card["p_luck"] == pytest.approx(1 - 0.75 ** 2)
+        assert card["market_rate"] == pytest.approx(0.25) and card["break_even"] == pytest.approx(0.25)
         assert by_league(cohort).to_dict("records") == [
             {"league": "E0", "matches": 2, "draws": 1, "expected": 0.5, "units": 2.0}]
 
