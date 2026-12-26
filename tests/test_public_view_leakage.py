@@ -43,7 +43,7 @@ def _read(path: str) -> str:
 
 class TestNoDemoOrUploadInLiveApp:
     def test_app_and_backtest_page_have_no_demo_data_or_upload_references(self):
-        for path in ("app.py", "pages/2_Backtest.py"):
+        for path in ("app.py", "views/matchday.py", "pages/2_Backtest.py"):
             text = _read(path)
             for needle in ("demo_data", "file_uploader", "use_demo_history", "generate_demo_matches"):
                 assert needle not in text, f"{needle!r} found in {path}"
@@ -55,7 +55,7 @@ class TestNoDemoOrUploadInLiveApp:
 
 class TestNoXgOrUnderstatInLiveApp:
     def test_app_has_no_xg_or_understat_controls(self):
-        text = _read("app.py")
+        text = _read("app.py") + _read("views/matchday.py")
         for needle in ("fit_on_xg", "understat", "SOURCE_UNDERSTAT", "blend_mode", "load_and_blend_sources"):
             assert needle.lower() not in text.lower(), f"{needle!r} found in app.py"
 
@@ -64,15 +64,18 @@ class TestNoStakeFiguresOutsideAdminGate:
     def test_stake_pct_field_name_is_gone(self):
         # stake_pct was the old (pre-Phase-0-revised) column name;
         # stake_shadow replaced it everywhere it's actually used.
-        assert "stake_pct" not in _read("app.py")
+        assert "stake_pct" not in _read("app.py") + _read("views/matchday.py")
 
     def test_every_stake_shadow_or_ev_entry_reference_is_inside_an_admin_block(self):
-        source = _read("app.py")
+        # The Matchday page moved from app.py (now only the page menu) to
+        # views/matchday.py; app.py itself must carry no stake/EV at all.
+        assert "stake_shadow" not in _read("app.py") and "ev_entry" not in _read("app.py")
+        source = _read("views/matchday.py")
         ranges = _admin_gated_line_ranges(source)
-        assert ranges, "expected at least one `if admin:` block in app.py"
+        assert ranges, "expected at least one `if admin:` block in views/matchday.py"
 
         for i, line in enumerate(source.splitlines(), start=1):
             if "stake_shadow" in line or "ev_entry" in line:
                 assert _line_in_any_range(i, ranges), (
-                    f"app.py:{i} references stake/EV outside every `if admin:` block: {line!r}"
+                    f"views/matchday.py:{i} references stake/EV outside every `if admin:` block: {line!r}"
                 )

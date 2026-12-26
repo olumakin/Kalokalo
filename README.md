@@ -49,9 +49,13 @@ A public, five-page Streamlit app. Two pages are open to everyone;
 three are admin-only (Streamlit OIDC login — see "Public deployment &
 admin auth" below):
 
-- **Matchday** (`app.py`, public) — a read-only Score Predictor view.
-  Every published fixture gets a card with its most-likely final score,
-  runner-up score, xG, and a home/draw/away probability bar, all
+- **Matchday** (`views/matchday.py`, public) — a read-only Score Predictor
+  view on a pinned light theme (`.streamlit/config.toml`), filtered by
+  league pills, a high-draw switch, sort and date range, and grouped by
+  day. Every published fixture gets a card with its most-likely final
+  score and its probability, runner-up score, expected goals, and a
+  three-part home/draw/away bar; validated-league cards add the
+  bookmakers' draw probability, fair price and "your price". All
   derived at read time from the stored λ/μ/ρ via the real fitted 10x10
   scoreline matrix (`src/models/simulator.py: build_score_matrix,
   top_scorelines`) — not a random or simulated number, and not
@@ -331,7 +335,7 @@ most-likely scorelines, feed tier, and how long ago the prediction was
 priced. No stake, return, profit, or bankroll figure is ever shown to a
 visitor who isn't a signed-in admin; enforced by
 `tests/test_public_view_leakage.py`, which asserts every reference to
-`stake_shadow`/`ev_entry` in `app.py` falls inside an `if admin:` block
+`stake_shadow`/`ev_entry` in `views/matchday.py` falls inside an `if admin:` block
 (via AST, not a string grep, so it can't be fooled by comments).
 
 **Admin authentication.** Uses Streamlit's built-in OIDC support
@@ -449,8 +453,9 @@ supabase/        schema.sql (fresh project) / migrations/0002_phase0_revised.sql
                  (existing project) — run once in the Supabase SQL editor
 scripts/         migrate_local_ledger_to_supabase.py — one-time local-ledger migration
 src/pipeline.py  End-to-end CLI entry point + shared logic for the UI
-app.py           Streamlit dashboard — Matchday (public home) page
-pages/           Model Diagnostics (public), Backtest (admin), Ledger (admin),
+app.py           Streamlit entry point — page menu; admin pages listed only for admins
+views/matchday.py  Matchday (public home) page
+pages/           Model Diagnostics (admin), Backtest (admin), Ledger (admin),
                  Terms of Use (public)
 tests/fixtures/  Offline synthetic match-history generator — test-only, not imported
                  by any app code (demo_data.py)

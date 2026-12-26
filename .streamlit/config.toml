@@ -5,3 +5,20 @@ enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
+
+# Pinned light theme (Matchday redesign): light page, dark sidebar.
+[theme]
+base = "light"
+primaryColor = "#0f766e"
+backgroundColor = "#f5f6f8"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#14202b"
+borderColor = "#dfe4ea"
+baseRadius = "10px"
+
+[theme.sidebar]
+backgroundColor = "#0f1d2b"
+secondaryBackgroundColor = "#1c3042"
+textColor = "#dbe3ea"
+primaryColor = "#14b8a6"
+borderColor = "#2a4156"
